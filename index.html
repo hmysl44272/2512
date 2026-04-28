@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <!-- 手机自适应核心 -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>班级积分小组系统（手机版）</title>
+    <style>
+        *{margin:0;padding:0;box-sizing:border-box;font-family:Microsoft YaHei, sans-serif;}
+        body{background:#f5f7fa;padding:12px;max-width:1000px;margin:0 auto;}
+        h2{text-align:center;margin:10px 0 16px;font-size:18px;}
+
+        .card{background:#fff;padding:12px;border-radius:10px;box-shadow:0 2px 6px rgba(0,0,0,0.08);margin-bottom:12px;}
+        .ctrl-row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;align-items:center;}
+
+        input,select,button{
+            padding:10px 12px; /* 手机触屏更大按钮 */
+            border:1px solid #ddd;
+            border-radius:8px;
+            font-size:15px;
+            min-height:44px; /* 触屏标准尺寸 */
+        }
+        button{background:#409eff;color:#fff;border:none;cursor:pointer;flex:1;min-width:60px;}
+        button.red{background:#f56c6c;}
+        button.green{background:#67c23a;}
+        button.orange{background:#e6a23c;}
+        button.grey{background:#888;}
+
+        .group-wrap{display:grid;grid-template-columns:1fr;gap:12px;margin-top:10px;}
+        @media (min-width:600px){.group-wrap{grid-template-columns:1fr 1fr;}}
+        @media (min-width:900px){.group-wrap{grid-template-columns:1fr 1fr 1fr;}}
+
+        .group-card{background:#fff;border:1px solid #e0e0e0;padding:12px;border-radius:10px;}
+        .group-title{font-weight:bold;font-size:16px;margin-bottom:10px;display:flex;align-items:center;gap:6px;}
+        .stu-card{border:1px solid #eee;padding:10px;border-radius:8px;margin-bottom:8px;background:#fafdfc;}
+        .stu-name{font-weight:bold;margin-bottom:6px;font-size:15px;}
+        .score-num{font-size:17px;font-weight:bold;color:#1989fa;margin:4px 0;}
+        .score-num.warn{color:#e63946;}
+        .stat{font-size:13px;color:#555;margin:4px 0;}
+        .record-box{max-height:110px;overflow:auto;font-size:12px;color:#666;margin-top:8px;padding-top:6px;border-top:1px dashed #eee;}
+        .record{padding:4px 0;}
+        .reason{color:#999;font-style:italic;}
+        .lock-tip{color:red;font-size:13px;margin-left:4px;}
+    </style>
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+</head>
+<body>
+    <h2>班级积分小组管理系统</h2>
+
+    <div class="card">
+        <div class="ctrl-row">
+            <input type="text" id="stuName" placeholder="学生姓名" style="flex:2;">
+            <select id="selGroup"><option value="0">无分组</option></select>
+            <button onclick="addStudent()">添加</button>
+        </div>
+        <div class="ctrl-row">
+            <input type="text" id="groupName" placeholder="小组名称" style="flex:2;">
+            <button onclick="addGroup()">新建小组</button>
+            <button class="green" onclick="exportExcel()">导出Excel</button>
+            <button class="orange" onclick="allReset()">全局重置</button>
+            <button class="grey" onclick="lockToggle()"><span id="lockText">锁定</span></button>
+            <span id="lockTip" class="lock-tip"></span>
+        </div>
+        <div class="ctrl-row">
+            <span>快捷原因：</span>
+            <select id="quickReason" style="flex:1;">
+                <option value="">手动输入</option>
+                <option value="上课认真、积极发言">上课认真</option>
+                <option value="作业优秀、按时完成">作业优秀</option>
+                <option value="值日负责、卫生良好">值日优秀</option>
+                <option value="迟到/早退">迟到早退</option>
+                <option value="课堂违纪、讲话打闹">课堂违纪</option>
+                <option value="作业迟交/漏交">作业问题</option>
+            </select>
+        </div>
+    </div>
+
+    <div class="group-wrap" id="groupBox"></div>
+
+    <script>
+        const PASSWORD = "。";
+        let isLock = true;
+        let groupList = JSON.parse(localStorage.getItem("groupData")) || [];
+        let stuList = JSON.parse(localStorage.getItem("stuData")) || [];
+
+        function saveData(){
+            localStorage.setItem("groupData",JSON.stringify(groupList));
+            localStorage.setItem("stuData",JSON.stringify(stuList));
+        }
+
+        function lockToggle(){
+            if(isLock){
+                let pwd = prompt("请输入管理密码：");
+                if(pwd === PASSWORD){isLock=false;document.getElementById("lockText").innerText="锁定";document.getElementById("lockTip").innerText="✅已解锁";}
+                else alert("密码错误");
+            }else{isLock=true;document.getElementById("lockText").innerText="解锁";document.getElementById("lockTip").innerText="🔒已锁定";}
+            renderAll();
+        }
+        function checkLock(){if(isLock){alert("系统已锁定，请解锁！");return false;}return true;}
+
+        function addGroup(){
+            if(!checkLock())return;
+            let gname=document.getElementById("groupName").value.trim();
+            if(!gname)return;
+            groupList.push({id:Date.now(),name:gname});
+            document.getElementById("groupName").value="";
+            saveData();renderAll();
+        }
+        function delGroup(gid){
+            if(!checkLock())return;
+            if(!confirm("确定删除该小组？")) return;
+            groupList=groupList.filter(g=>g.id!==gid);
+            stuList.forEach(s=>s.gid=0);
+            saveData();renderAll();
+        }
+
+        function addStudent(){
+            if(!checkLock())return;
+            let name=document.getElementById("stuName").value.trim();
+            let gid=Number(document.getElementById("selGroup").value);
+            if(!name)return;
+            stuList.push({name,gid,score:0,record:[]});
+            document.getElementById("stuName").value="";
+            saveData();renderAll();
+        }
+        function delStudent(idx){
+            if(!checkLock())return;
+            if(!confirm("确定删除该学生？")) return;
+            stuList.splice(idx,1);
+            saveData();renderAll();
+        }
+        function moveStu(idx,gid){
+            if(!checkLock())return;
+            stuList[idx].gid=Number(gid);
+            saveData();renderAll();
+        }
+
+        function addScore(idx){
+            if(!checkLock())return;
+            let r=document.getElementById("quickReason").value||prompt("加分原因：");
+            if(!r)return;
+            let n=Number(prompt("加分数值：","1"));
+            if(isNaN(n)||n<=0)return;
+            let time=new Date().toLocaleString();
+            stuList[idx].score+=n;
+            stuList[idx].record.push({time,type:"+"+n,reason:r});
+            saveData();renderAll();
+        }
+        function minusScore(idx){
+            if(!checkLock())return;
+            let r=document.getElementById("quickReason").value||prompt("扣分原因：");
+            if(!r)return;
+            let n=Number(prompt("扣分数值：","1"));
+            if(isNaN(n)||n<=0)return;
+            let time=new Date().toLocaleString();
+            stuList[idx].score-=n;
+            stuList[idx].record.push({time,type:"-"+n,reason:r});
+            saveData();renderAll();
+        }
+        function oneReset(idx){
+            if(!checkLock()||!confirm("重置该学生？"))return;
+            stuList[idx].score=0;stuList[idx].record=[];
+            saveData();renderAll();
+        }
+        function allReset(){
+            if(!checkLock()||!confirm("清空全部数据？"))return;
+            stuList.forEach(s=>{s.score=0;s.record=[];});
+            saveData();renderAll();
+        }
+
+        function getStat(rec){
+            let a=0,b=0;
+            rec.forEach(x=>{if(x.type.startsWith("+"))a++;if(x.type.startsWith("-"))b++;});
+            return {a,b};
+        }
+
+        function exportExcel(){
+            let data=[["小组","姓名","积分","操作","原因","时间"]];
+            stuList.forEach(s=>{
+                let g=groupList.find(x=>x.id===s.gid);
+                let gname=g?g.name:"无分组";
+                if(s.record.length===0) data.push([gname,s.name,s.score,"无","",""]);
+                else s.record.forEach(r=> data.push([gname,s.name,s.score,r.type,r.reason,r.time]));
+            });
+            let wb=XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(data),"积分记录");
+            XLSX.writeFile(wb,"班级积分记录.xlsx");
+        }
+
+        function renderAll(){
+            let gSel=document.getElementById("selGroup");
+            gSel.innerHTML="<option value='0'>无分组</option>";
+            groupList.forEach(g=>{gSel.innerHTML+=`<option value="${g.id}">${g.name}</option>`;});
+
+            let gBox=document.getElementById("groupBox");gBox.innerHTML="";
+            groupList.forEach(g=>{
+                let members=stuList.filter(s=>s.gid===g.id);
+                let html=`<div class="group-card">
+                    <div class="group-title">${g.name} <button class="red" onclick="delGroup(${g.id})" ${isLock?"disabled":""}>删小组</button></div>`;
+                members.forEach(s=>{
+                    let idx=stuList.indexOf(s);
+                    let st=getStat(s.record);
+                    let warn=s.score<0?"score-num warn":"score-num";
+                    html+=`
+                    <div class="stu-card">
+                        <div class="stu-name">${s.name}</div>
+                        <div class="${warn}">积分：${s.score}</div>
+                        <div class="stat">加分${st.a}次｜扣分${st.b}次</div>
+                        <button onclick="addScore(${idx})" ${isLock?"disabled":""}>加分</button>
+                        <button class="red" onclick="minusScore(${idx})" ${isLock?"disabled":""}>扣分</button>
+                        <button class="orange" onclick="oneReset(${idx})" ${isLock?"disabled":""}>重置</button>
+                        <button class="red" onclick="delStudent(${idx})" ${isLock?"disabled":""}>删除</button>
+                        <select onchange="moveStu(${idx},this.value)" ${isLock?"disabled":""}>
+                            <option value="0">无分组</option>
+                            ${groupList.map(x=>`<option value="${x.id}" ${s.gid==x.id?"selected":""}>${x.name}</option>`)}
+                        </select>
+                        <div class="record-box">
+                            ${s.record.map(r=>`<div class="record">${r.time}<br>【${r.type}】<div class="reason">${r.reason}</div></div>`).join('')}
+                        </div>
+                    </div>`;
+                });
+                html+="</div>";
+                gBox.innerHTML+=html;
+            });
+
+            let noGroup=stuList.filter(s=>s.gid===0);
+            if(noGroup.length>0){
+                let ng=`<div class="group-card"><div class="group-title">无分组学生</div>`;
+                noGroup.forEach(s=>{
+                    let idx=stuList.indexOf(s);
+                    let st=getStat(s.record);
+                    let warn=s.score<0?"score-num warn":"score-num";
+                    ng+=`
+                    <div class="stu-card">
+                        <div class="stu-name">${s.name}</div>
+                        <div class="${warn}">积分：${s.score}</div>
+                        <div class="stat">加分${st.a}次｜扣分${st.b}次</div>
+                        <button onclick="addScore(${idx})" ${isLock?"disabled":""}>加分</button>
+                        <button class="red" onclick="minusScore(${idx})" ${isLock?"disabled":""}>扣分</button>
+                        <button class="orange" onclick="oneReset(${idx})" ${isLock?"disabled":""}>重置</button>
+                        <button class="red" onclick="delStudent(${idx})" ${isLock?"disabled":""}>删除</button>
+                        <select onchange="moveStu(${idx},this.value)" ${isLock?"disabled":""}>
+                            <option value="0" selected>无分组</option>
+                            ${groupList.map(x=>`<option value="${x.id}">${x.name}</option>`)}
+                        </select>
+                        <div class="record-box">
+                            ${s.record.map(r=>`<div class="record">${r.time}<br>【${r.type}】<div class="reason">${r.reason}</div></div>`).join('')}
+                        </div>
+                    </div>`;
+                });
+                ng+="</div>";
+                gBox.innerHTML+=ng;
+            }
+        }
+        renderAll();
+    </script>
+</body>
+</html>
